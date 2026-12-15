@@ -120,3 +120,55 @@ def test_single_signer_is_flagged_not_valid(tmp_path):
                         "--signs", str(tmp_path / "signs.txt"), "--out", str(tmp_path / "m.pt"), "--epochs", "10"],
                        cwd=root, capture_output=True, text=True)
     assert "NOT VALID" in r.stdout
+
+
+def test_context_rule_matches_plain_label_and_variants():
+    from glatrix.context import base_label
+    assert base_label("hello_v2") == "hello" and base_label("thank_you") == "thank_you"
+    p = np.array([0.4, 0.4, 0.2])
+    for hello in ("hello", "hello_v1"):
+        early = ConversationContext().adjust(p, [hello, "goodbye", "yes"])
+        # hello must be boosted relative to an unrelated sign, not just goodbye pushed down
+        assert early[0] / early[2] > p[0] / p[2]
+
+
+def test_segmenter_keeps_sign_frames_when_tracking_drops_at_end():
+    sign = np.zeros(FEATURE_DIM, np.float32); sign[-2:] = 1
+    empty = np.zeros(FEATURE_DIM, np.float32)
+    seg, out = Segmenter(), []
+    # 20 sign frames, then tracking lost for 6 frames, then hands down
+    for f in [sign] * 20 + [None] * 6 + [empty] * 10:
+        s = seg.push(f)
+        if s is not None:
+            out.append(s)
+    assert len(out) == 1 and out[0].shape[0] == 20
+
+
+def test_noise_only_touches_visible_hands():
+    from glatrix.train import add_noise, POSE_DIM, HAND_DIM
+    seq = np.zeros((12, FEATURE_DIM), np.float32)
+    seq[:, -2] = 1                      # hand slot 0 visible, slot 1 missing
+    out = add_noise(seq, np.random.default_rng(0))
+    slot1_body = slice(POSE_DIM + HAND_DIM, POSE_DIM + 2 * HAND_DIM)
+    slot1_shape = slice(POSE_DIM + 3 * HAND_DIM, POSE_DIM + 4 * HAND_DIM)
+    assert np.all(out[:, slot1_body] == 0) and np.all(out[:, slot1_shape] == 0)
+    assert np.any(out[:, POSE_DIM:POSE_DIM + HAND_DIM] != 0)
+    assert np.array_equal(out[:, -2:], seq[:, -2:])
+
+
+def test_single_sign_is_refused(tmp_path):
+    import subprocess
+    make(tmp_path / "data", ["hello"], ["s01", "s02"], n_per=6, seed=5)
+    (tmp_path / "signs.txt").write_text("hello\n")
+    root = Path(__file__).resolve().parent.parent
+    r = subprocess.run([sys.executable, "-m", "glatrix.train", "--data", str(tmp_path / "data"),
+                        "--signs", str(tmp_path / "signs.txt"), "--out", str(tmp_path / "m.pt"), "--epochs", "2"],
+                       cwd=root, capture_output=True, text=True)
+    assert r.returncode != 0 and "at least 2 different signs" in r.stderr
+    assert "PASS" not in r.stdout
+
+
+def test_speaker_text_cleanup():
+    from glatrix.live import Speaker
+    assert Speaker.clean("hello_v2") == "hello"
+    assert Speaker.clean("thank_you") == "thank you"

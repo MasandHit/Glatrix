@@ -9,30 +9,66 @@ Hands down (out of frame / in lap) = end of a sign.
 """
 from __future__ import annotations
 import argparse
-import re
-from .context import ConversationContext
+import queue
+import shutil
+import subprocess
+import sys
+import threading
+from .context import ConversationContext, base_label
 from .recognizer import Recognizer, Segmenter
 
 
 class Speaker:
+    """Speaks text without freezing the camera loop.
+
+    Order of preference: macOS built-in `say` (reliable, offline), then pyttsx3,
+    then printing. Speech runs on a background thread; a new phrase waits for
+    the previous one to finish so words never overlap.
+    """
+
     def __init__(self):
-        try:
-            import pyttsx3
-            self.engine = pyttsx3.init()
-        except Exception:
-            self.engine = None
-            print("(pyttsx3 not available: will print instead of speaking)")
+        self._q: queue.Queue[str] = queue.Queue()
+        self._say_cmd = shutil.which("say") if sys.platform == "darwin" else None
+        self.engine = None
+        ready = threading.Event()
+        threading.Thread(target=self._worker, args=(ready,), daemon=True).start()
+        ready.wait(timeout=5)
+        if not (self._say_cmd or self.engine):
+            print("(no text-to-speech available: will print instead of speaking)")
+
+    @staticmethod
+    def clean(text: str) -> str:
+        return base_label(text).replace("_", " ")
 
     def say(self, text: str):
-        text = re.sub(r"_v\d+$", "", text).replace("_", " ")
+        text = self.clean(text)
         print("SPEAK:", text)
-        if self.engine:
-            self.engine.say(text); self.engine.runAndWait()
+        if self._say_cmd or self.engine:
+            self._q.put(text)
+
+    def _worker(self, ready: threading.Event):
+        # pyttsx3 must be created on the thread that uses it
+        if self._say_cmd is None:
+            try:
+                import pyttsx3
+                self.engine = pyttsx3.init()
+            except Exception:
+                self.engine = None
+        ready.set()
+        while True:
+            text = self._q.get()
+            try:
+                if self._say_cmd:
+                    subprocess.run([self._say_cmd, text], check=False)
+                elif self.engine:
+                    self.engine.say(text); self.engine.runAndWait()
+            except Exception as e:  # never let speech crash the demo
+                print("(speech failed:", e, ")")
 
 
 def main():
     import cv2
-    from .tracker import Tracker, draw
+    from .tracker import Tracker, draw, open_camera
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default="models/glatrix.pt")
     ap.add_argument("--camera", type=int, default=0)
@@ -42,7 +78,7 @@ def main():
     rec, seg, ctx, spk = Recognizer(a.model), Segmenter(), ConversationContext(), Speaker()
     if not rec.valid_split:
         print("WARNING: this model was never tested on unseen signers. Accuracy is unknown.")
-    cap, tr = cv2.VideoCapture(a.camera), Tracker()
+    cap, tr = open_camera(a.camera), Tracker()
     pending, history = None, []
     while True:
         ok, frame = cap.read()

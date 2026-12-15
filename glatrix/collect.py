@@ -37,7 +37,7 @@ def save_sample(signer, sign, frames):
 
 def main():
     import cv2
-    from .tracker import Tracker, draw
+    from .tracker import Tracker, draw, open_camera
     ap = argparse.ArgumentParser()
     ap.add_argument("--signer", required=True, help="anonymous id, e.g. s01 (NOT a real name)")
     ap.add_argument("--signs", default="signs.txt")
@@ -45,7 +45,7 @@ def main():
     a = ap.parse_args()
     signs = load_signs(a.signs)
     idx, rec, frames, last = 0, False, [], None
-    cap, tr = cv2.VideoCapture(a.camera), Tracker()
+    cap, tr = open_camera(a.camera), Tracker()
     while True:
         ok, frame = cap.read()
         if not ok:

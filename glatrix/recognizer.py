@@ -25,6 +25,7 @@ class Segmenter:
         self.min_len, self.max_len = min_len, max_len
         self.buf: list[np.ndarray] = []
         self.active, self.gap, self.seen = False, 0, 0
+        self.tail = 0   # hands-down frames buffered since the hands were last seen
 
     def push(self, feats: np.ndarray | None):
         """Feed one frame (or None if tracking failed). Returns a (T,D) segment or None."""
@@ -38,14 +39,15 @@ class Segmenter:
                 self.buf, self.seen = [], 0
             return None
         if vis:
-            self.buf.append(feats); self.gap = 0
+            self.buf.append(feats); self.gap = 0; self.tail = 0
         else:
             self.gap += 1
-            if feats is not None:
-                self.buf.append(feats)
+            if feats is not None:          # tracking lost (None) frames are not buffered
+                self.buf.append(feats); self.tail += 1
         if self.gap >= self.end_gap or len(self.buf) >= self.max_len:
-            seg = self.buf[:len(self.buf) - self.gap] if self.gap else self.buf
-            self.buf, self.active, self.gap, self.seen = [], False, 0, 0
+            # drop only the hands-down frames we actually buffered at the end
+            seg = self.buf[:len(self.buf) - self.tail] if self.tail else self.buf
+            self.buf, self.active, self.gap, self.seen, self.tail = [], False, 0, 0, 0
             if len(seg) >= self.min_len:
                 return np.stack(seg)
         return None
