@@ -1,11 +1,11 @@
-import sys, time
+import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import numpy as np
 import pytest
 from synthetic import make
-from glatrix.features import (frame_features, FEATURE_DIM, resample, add_deltas, mirror, hands_visible)
+from glatrix.features import (frame_features, FEATURE_DIM, resample, add_deltas, mirror)
 from glatrix.recognizer import Segmenter
 from glatrix.context import ConversationContext
 
@@ -89,7 +89,8 @@ def trained(tmp_path_factory):
     signs = d / "signs.txt"; signs.write_text("\n".join(SIGNS))
     root = Path(__file__).resolve().parent.parent
     r = subprocess.run([sys.executable, "-m", "glatrix.train", "--data", str(d / "data"), "--signs", str(signs),
-                        "--out", str(d / "m.pt"), "--epochs", "30", "--test-signers", "s04"],
+                        "--out", str(d / "m.pt"), "--epochs", "30", "--test-signers", "s04",
+                        "--reports", str(d / "reports")],
                        cwd=root, capture_output=True, text=True)
     print(r.stdout, r.stderr)
     assert r.returncode == 0
@@ -117,7 +118,8 @@ def test_single_signer_is_flagged_not_valid(tmp_path):
     (tmp_path / "signs.txt").write_text("\n".join(SIGNS))
     root = Path(__file__).resolve().parent.parent
     r = subprocess.run([sys.executable, "-m", "glatrix.train", "--data", str(tmp_path / "data"),
-                        "--signs", str(tmp_path / "signs.txt"), "--out", str(tmp_path / "m.pt"), "--epochs", "10"],
+                        "--signs", str(tmp_path / "signs.txt"), "--out", str(tmp_path / "m.pt"), "--epochs", "10",
+                        "--reports", str(tmp_path / "reports")],
                        cwd=root, capture_output=True, text=True)
     assert "NOT VALID" in r.stdout
 
@@ -172,3 +174,45 @@ def test_speaker_text_cleanup():
     from glatrix.live import Speaker
     assert Speaker.clean("hello_v2") == "hello"
     assert Speaker.clean("thank_you") == "thank you"
+
+
+def test_train_writes_report(trained):
+    import json
+    d, _ = trained
+    reports = list((d / "reports").glob("train-*.json"))
+    assert len(reports) == 1
+    r = json.loads(reports[0].read_text())
+    assert r["status"] == "PASS" and r["test_signers"] == ["s04"] and set(r["labels"]) == set(SIGNS)
+
+
+def test_cross_validation_holds_out_each_signer(tmp_path):
+    import json
+    import subprocess
+    make(tmp_path / "data", SIGNS[:3], ["s01", "s02", "s03"], n_per=6, seed=6)
+    (tmp_path / "signs.txt").write_text("\n".join(SIGNS[:3]))
+    root = Path(__file__).resolve().parent.parent
+    r = subprocess.run([sys.executable, "-m", "glatrix.train", "--data", str(tmp_path / "data"),
+                        "--signs", str(tmp_path / "signs.txt"), "--out", str(tmp_path / "m.pt"),
+                        "--epochs", "15", "--cv", "--reports", str(tmp_path / "reports")],
+                       cwd=root, capture_output=True, text=True)
+    print(r.stdout, r.stderr)
+    assert r.returncode == 0
+    for sg in ("s01", "s02", "s03"):
+        assert f"held out {sg}" in r.stdout
+    rep = json.loads(next((tmp_path / "reports").glob("*.json")).read_text())
+    assert rep["mode"] == "cv" and len(rep["folds"]) == 3
+    assert (tmp_path / "m.pt").exists()
+
+
+def test_datacheck_counts_and_flags_problems(tmp_path):
+    from glatrix.datacheck import summarise
+    make(tmp_path / "data", ["hello", "yes"], ["s01"], n_per=3, seed=7)
+    bad = tmp_path / "data" / "s01" / "yes"
+    np.save(bad / "short.npy", np.ones((3, FEATURE_DIM), np.float32))
+    np.save(bad / "wrong.npy", np.ones((10, 5), np.float32))
+    r = summarise(tmp_path / "data", ["hello", "yes", "help"])
+    assert len(r["table"]["s01"]["hello"]) == 3
+    assert len(r["table"]["s01"]["yes"]) == 4          # short file still counted, but flagged
+    flagged = {Path(f).name for f, _ in r["problems"]}
+    assert flagged == {"short.npy", "wrong.npy"}
+    assert r["missing"] == ["help"]
