@@ -1,0 +1,16 @@
+# Starter sign list (PLACEHOLDER). One sign label per line, lowercase, no spaces.
+# Have a fluent Deaf ASL signer review this list and how each sign is performed
+# BEFORE recording lots of data. Do not assume signs look alike or different
+# just from their English names (e.g. hello vs goodbye).
+hello
+goodbye
+yes
+no
+thank_you
+please
+sorry
+help
+water
+eat
+stop
+good

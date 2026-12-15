@@ -1,0 +1,19 @@
+# volunteer recordings: NEVER commit (personal data)
+data/
+
+# trained models and downloaded MediaPipe model files
+models/
+models_mp/
+
+# Python environment and caches
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+
+# Mac and editor files
+.DS_Store
+.vscode/
+
+# secrets, if you ever add any
+.env

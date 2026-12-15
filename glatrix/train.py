@@ -1,0 +1,126 @@
+"""Train + evaluate. The test set is made of PEOPLE THE MODEL NEVER SAW.
+
+    python -m glatrix.train --data data --signs signs.txt
+    python -m glatrix.train --test-signers s03,s04        # choose held-out people
+"""
+from __future__ import annotations
+import argparse
+from collections import Counter
+from pathlib import Path
+import numpy as np
+import torch
+import torch.nn as nn
+from .dataset import load_all, split_by_signer, prepare, T_FIXED
+from .features import mirror
+from .model import SignNet
+
+
+def augment(raw: np.ndarray, rng, do_mirror: bool) -> np.ndarray:
+    T = raw.shape[0]
+    cut_a = int(rng.integers(0, max(1, int(0.12 * T)) + 1))
+    cut_b = int(rng.integers(0, max(1, int(0.12 * T)) + 1))
+    seq = raw[cut_a:max(cut_a + 4, T - cut_b)].copy()
+    seq[:, :-2] += rng.normal(0, 0.01, seq[:, :-2].shape).astype(np.float32)
+    if do_mirror and rng.random() < 0.5:
+        seq = mirror(seq)
+    return seq
+
+
+def build(raws, ys, n_aug, rng, do_mirror):
+    X, Y = [], []
+    for r, y in zip(raws, ys):
+        X.append(prepare(r)); Y.append(y)
+        for _ in range(n_aug):
+            X.append(prepare(augment(r, rng, do_mirror))); Y.append(y)
+    return torch.tensor(np.stack(X)), torch.tensor(Y)
+
+
+@torch.no_grad()
+def evaluate(model, X, Y, labels):
+    model.eval()
+    pred = model(X).argmax(1)
+    acc = (pred == Y).float().mean().item()
+    per = {}
+    for i, name in enumerate(labels):
+        m = Y == i
+        if m.any():
+            per[name] = (pred[m] == i).float().mean().item()
+    conf = Counter()
+    for t, p in zip(Y.tolist(), pred.tolist()):
+        if t != p:
+            conf[(labels[t], labels[p])] += 1
+    return acc, per, conf
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--data", default="data")
+    ap.add_argument("--signs", default="signs.txt")
+    ap.add_argument("--out", default="models/glatrix.pt")
+    ap.add_argument("--epochs", type=int, default=60)
+    ap.add_argument("--aug", type=int, default=6, help="augmented copies per training sample")
+    ap.add_argument("--mirror-aug", action="store_true", help="also train on left/right mirrored copies")
+    ap.add_argument("--test-signers", default=None)
+    ap.add_argument("--gate", type=float, default=0.85, help="accuracy needed to pass Stage 1")
+    ap.add_argument("--seed", type=int, default=0)
+    a = ap.parse_args()
+    torch.manual_seed(a.seed); rng = np.random.default_rng(a.seed)
+
+    wanted = [l.strip() for l in open(a.signs) if l.strip() and not l.startswith("#")]
+    raws, names, signers = load_all(a.data, wanted)
+    if not raws:
+        raise SystemExit("No data found. Record some with: python -m glatrix.collect --signer s01")
+    labels = [s for s in wanted if s in set(names)]
+    y_all = [labels.index(n) for n in names]
+    print(f"{len(raws)} samples, {len(set(signers))} signer(s), {len(labels)} signs")
+
+    ts = a.test_signers.split(",") if a.test_signers else None
+    tr, te, test_signers = split_by_signer(signers, ts, seed=a.seed)
+    valid = tr is not None
+    if not valid:
+        print("\n!! Only one signer found. Falling back to a random clip split.")
+        print("!! That number is NOT trustworthy: the same person is in train and test.\n")
+        idx = rng.permutation(len(raws)); k = max(1, int(0.2 * len(idx)))
+        te, tr = list(idx[:k]), list(idx[k:])
+    else:
+        print("held-out signers:", test_signers)
+
+    Xtr, Ytr = build([raws[i] for i in tr], [y_all[i] for i in tr], a.aug, rng, a.mirror_aug)
+    Xte, Yte = build([raws[i] for i in te], [y_all[i] for i in te], 0, rng, False)
+    model = SignNet(Xtr.shape[2], len(labels))
+    opt = torch.optim.AdamW(model.parameters(), lr=2e-3, weight_decay=1e-2)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, a.epochs)
+    loss_fn = nn.CrossEntropyLoss(label_smoothing=0.05)
+
+    for ep in range(a.epochs):
+        model.train()
+        perm = torch.randperm(len(Xtr))
+        for i in range(0, len(perm), 32):
+            b = perm[i:i + 32]
+            opt.zero_grad(); loss_fn(model(Xtr[b]), Ytr[b]).backward(); opt.step()
+        sched.step()
+        if (ep + 1) % 10 == 0 or ep == a.epochs - 1:
+            acc, _, _ = evaluate(model, Xte, Yte, labels)
+            print(f"epoch {ep+1:3d}  held-out accuracy {acc:.3f}")
+
+    acc, per, conf = evaluate(model, Xte, Yte, labels)
+    print("\nPer-sign accuracy on held-out data:")
+    for k_, v in sorted(per.items(), key=lambda kv: kv[1]):
+        print(f"  {k_:14s} {v:5.2f}")
+    if conf:
+        print("\nMost confused pairs (true -> predicted):")
+        for (t, p), n in conf.most_common(5):
+            print(f"  {t} -> {p}: {n}x")
+    status = "PASS" if (valid and acc >= a.gate) else ("FAIL" if valid else "NOT VALID (1 signer)")
+    print(f"\nStage 1 gate ({a.gate:.0%} on unseen signers): {status}  (accuracy {acc:.1%})")
+
+    Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+    torch.save({"state": model.state_dict(), "labels": labels, "in_dim": Xtr.shape[2],
+                "t": T_FIXED, "test_signers": test_signers if valid else None,
+                "heldout_acc": acc, "valid_split": valid}, a.out)
+    print("saved", a.out)
+    return acc, valid
+
+
+if __name__ == "__main__":
+    main()
