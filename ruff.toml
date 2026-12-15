@@ -1,0 +1,8 @@
+# Lint settings (run: ruff check .)
+line-length = 120
+target-version = "py310"
+
+[lint]
+select = ["E", "F", "W"]
+# The code uses short "a; b" lines on purpose and 'l' as a loop name for lines of text.
+ignore = ["E701", "E702", "E741"]

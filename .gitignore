@@ -17,3 +17,5 @@ __pycache__/
 
 # secrets, if you ever add any
 .env
+# training run reports (contain signer ids)
+reports/

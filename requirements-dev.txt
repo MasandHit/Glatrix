@@ -1,0 +1,6 @@
+# Extra tools for development and CI (on top of requirements.txt).
+# Tests run on synthetic data, so they need no camera, mediapipe or opencv.
+numpy
+scikit-learn
+pytest
+ruff

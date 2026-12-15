@@ -22,9 +22,18 @@ that is the first thing to fix.
    Aim for 20+ samples per sign per person, vary lighting/background/speed.
    Also do some sessions with the camera head-mounted (hat/glasses frame).
 3. Get at least 3-4 different signers (more is much better).
-4. Train + test: `python -m glatrix.train` (or `--test-signers s03,s04`).
+4. Check the data: `python -m glatrix.datacheck`. Shows clips per signer and sign,
+   whether you have enough to train, and any broken or suspicious recordings.
+5. Train + test: `python -m glatrix.train` (or `--test-signers s03,s04`).
    It prints per-sign accuracy, the most confused pairs, and a PASS/FAIL for the 85% gate.
-5. Live demo: `python -m glatrix.live`. Hands down = end of sign. Press `y` to accept/speak.
+   With only a few signers, prefer `python -m glatrix.train --cv`: every signer is the
+   unseen test person once, and the gate uses the average. Each run saves a JSON report
+   in `reports/` (git-ignored) so you can compare runs.
+6. Live demo: `python -m glatrix.live`. Hands down = end of sign. Press `y` to accept/speak.
+
+## Development
+`pip install -r requirements-dev.txt`, then `ruff check .` and `python -m pytest tests`.
+GitHub runs both on every pull request.
 
 ## Important notes
 - `data/` holds volunteer recordings. Don't commit or share it; get written consent first.

@@ -1,5 +1,4 @@
 """Small GRU sequence classifier. Small on purpose: trains in minutes on a laptop CPU."""
-import torch
 import torch.nn as nn
 
 
