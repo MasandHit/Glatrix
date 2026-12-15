@@ -11,8 +11,28 @@ import numpy as np
 import torch
 import torch.nn as nn
 from .dataset import load_all, split_by_signer, prepare, T_FIXED
-from .features import mirror
+from .features import mirror, FEATURE_DIM, POSE_IDX, N_HAND_PTS
 from .model import SignNet
+
+POSE_DIM = len(POSE_IDX) * 2          # 14
+HAND_DIM = N_HAND_PTS * 3              # 63 numbers per hand block
+
+
+def add_noise(seq: np.ndarray, rng, sigma: float = 0.01) -> np.ndarray:
+    """Small jitter on pose and on VISIBLE hands only.
+
+    Missing hands are stored as zeros; jittering them would teach the model that
+    "no hand" looks like a shaky hand near the chest.
+    """
+    seq = seq.copy()
+    seq[:, :POSE_DIM] += rng.normal(0, sigma, (len(seq), POSE_DIM)).astype(np.float32)
+    for slot in (0, 1):
+        present = seq[:, FEATURE_DIM - 2 + slot] > 0
+        for start in (POSE_DIM + slot * HAND_DIM, POSE_DIM + (2 + slot) * HAND_DIM):
+            cols = slice(start, start + HAND_DIM)
+            noise = rng.normal(0, sigma, (len(seq), HAND_DIM)).astype(np.float32)
+            seq[:, cols] += noise * present[:, None]
+    return seq
 
 
 def augment(raw: np.ndarray, rng, do_mirror: bool) -> np.ndarray:
@@ -20,7 +40,7 @@ def augment(raw: np.ndarray, rng, do_mirror: bool) -> np.ndarray:
     cut_a = int(rng.integers(0, max(1, int(0.12 * T)) + 1))
     cut_b = int(rng.integers(0, max(1, int(0.12 * T)) + 1))
     seq = raw[cut_a:max(cut_a + 4, T - cut_b)].copy()
-    seq[:, :-2] += rng.normal(0, 0.01, seq[:, :-2].shape).astype(np.float32)
+    seq = add_noise(seq, rng)
     if do_mirror and rng.random() < 0.5:
         seq = mirror(seq)
     return seq
@@ -71,6 +91,10 @@ def main():
     if not raws:
         raise SystemExit("No data found. Record some with: python -m glatrix.collect --signer s01")
     labels = [s for s in wanted if s in set(names)]
+    if len(labels) < 2:
+        raise SystemExit(f"Only {len(labels)} sign(s) recorded ({', '.join(labels) or 'none'}). "
+                         "Training needs at least 2 different signs; with one sign every "
+                         "guess is trivially 'right'. Record another sign first.")
     y_all = [labels.index(n) for n in names]
     print(f"{len(raws)} samples, {len(set(signers))} signer(s), {len(labels)} signs")
 

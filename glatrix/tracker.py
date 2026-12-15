@@ -31,6 +31,19 @@ def download_models():
     print("models ready in", MODEL_DIR)
 
 
+def open_camera(index: int = 0):
+    """Open a webcam, or exit with a clear message instead of a silent blank window."""
+    import cv2
+    cap = cv2.VideoCapture(index)
+    if not cap.isOpened():
+        raise SystemExit(
+            f"Camera {index} could not be opened. On Mac: System Settings > Privacy & "
+            "Security > Camera, enable the app you launched Python from (Terminal or "
+            "VS Code), then fully quit and reopen it. If an iPhone is nearby, Continuity "
+            "Camera may have taken index 0; try --camera 1.")
+    return cap
+
+
 class Tracker:
     """Call .process(bgr_frame) -> (features or None, raw dict for drawing)."""
 
@@ -91,12 +104,14 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--download", action="store_true")
     ap.add_argument("--preview", action="store_true", help="show webcam with landmarks")
+    ap.add_argument("--camera", type=int, default=0, help="camera index (try 1 if the iPhone camera opens)")
     a = ap.parse_args()
     if a.download:
         download_models()
     if a.preview:
         import cv2
-        cap, tr = cv2.VideoCapture(0), Tracker()
+        cap = open_camera(a.camera)
+        tr = Tracker()
         while True:
             ok, frame = cap.read()
             if not ok:

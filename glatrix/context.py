@@ -6,15 +6,22 @@ practice. Only add rules for confusions you actually MEASURE (see the
 'most confused pairs' printout from training).
 """
 from __future__ import annotations
+import re
 import time
 import numpy as np
 
 # sign -> {"phase": "start"|"end", "weight": multiplier applied in that phase}
+# Use the base sign name: a rule for "hello" also covers variants recorded as
+# "hello_v1", "hello_v2", ... (see base_label).
 CONTEXT_RULES: dict[str, dict] = {
-    "hello_v1": {"phase": "start", "weight": 3.0},
-    "hello_v2": {"phase": "start", "weight": 3.0},
-    "goodbye":  {"phase": "end",   "weight": 3.0},
+    "hello":   {"phase": "start", "weight": 3.0},
+    "goodbye": {"phase": "end",   "weight": 3.0},
 }
+
+
+def base_label(label: str) -> str:
+    """'hello_v2' -> 'hello'. Variants of one sign share a meaning and a rule."""
+    return re.sub(r"_v\d+$", "", label)
 
 
 class ConversationContext:
@@ -42,7 +49,7 @@ class ConversationContext:
         ph = self.phase()
         p = probs.copy()
         for i, name in enumerate(labels):
-            rule = CONTEXT_RULES.get(name)
+            rule = CONTEXT_RULES.get(name) or CONTEXT_RULES.get(base_label(name))
             if rule is None:
                 continue
             if ph == rule["phase"]:
